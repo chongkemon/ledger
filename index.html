@@ -281,10 +281,25 @@ tr.ents ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 .stt tfoot th{white-space:normal}
 .stt tr.dstart th,.stt tr.dstart td{border-top:1px solid var(--line-strong)}
 .stt .sdesc{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}
+
+.login{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:24px}
+.login[hidden]{display:none}
+.login .box{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:28px 24px;max-width:380px;width:100%;text-align:center;display:grid;gap:14px}
+.login h2{margin:0;font-size:22px}
+.login p{margin:0;color:var(--muted);font-size:14px;line-height:1.6}
+.login .err{color:var(--loss);font-size:13px}
 </style>
 </head>
 <body>
 
+<div class="login" id="login" hidden>
+  <div class="box">
+    <h2>สมุดรายรับรายจ่าย</h2>
+    <p id="loginTxt">ล็อกอินด้วยบัญชี Google เพื่อดูข้อมูลชุดเดียวกันได้ทุกเครื่อง ข้อมูลของคุณเห็นได้เฉพาะบัญชีของคุณ</p>
+    <button type="button" class="btn primary" id="btnLogin">ล็อกอินด้วย Google</button>
+    <div class="err" id="loginErr"></div>
+  </div>
+</div>
 <div class="wrap">
   <header class="top">
     <div>
@@ -454,6 +469,9 @@ tr.ents ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
   <footer class="foot" id="foot"></footer>
 </div>
 
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
 <script>
 (function(){
 'use strict';
@@ -469,6 +487,14 @@ const CATS={
 const TR_CAT='โอนระหว่างบัญชี';
 const NOSUB='(ไม่ระบุหมวดย่อย)';
 const LS_KEY='ledger-th-v1';
+const FIREBASE_CONFIG={
+  apiKey: "AIzaSyAqme2jhG3riNLOmEMj8J1YXrJkwzAVnSc",
+  authDomain: "ledger-th.firebaseapp.com",
+  projectId: "ledger-th",
+  storageBucket: "ledger-th.firebasestorage.app",
+  messagingSenderId: "474328546227",
+  appId: "1:474328546227:web:3fa020f4779da8e7e469c6"
+};
 const VIEWS=['daily','month','year','accounts','statement'];
 
 /* ---------- helpers ---------- */
@@ -652,13 +678,18 @@ function renderShell(){
 function renderFoot(){
   let t='';
   if(mode==='loading') t='กำลังเชื่อมต่อที่เก็บข้อมูล…';
-  else if(mode==='db') t='ข้อมูลบันทึกอัตโนมัติกับหน้านี้ และเห็นได้เฉพาะเจ้าของกับผู้ที่ได้สิทธิ์แก้ไข';
+  else if(mode==='db') t='ซิงก์กับบัญชี Google ทุกเครื่องที่ล็อกอินบัญชีนี้เห็นข้อมูลชุดเดียวกัน'+(fbUser&&fbUser.email?' · '+fbUser.email:'');
   else t=memoryOnly?'เบราว์เซอร์นี้ไม่อนุญาตให้เก็บข้อมูล รายการจะหายเมื่อปิดหน้านี้ กด “สำรองข้อมูลทั้งหมด” ที่แท็บภาพรวมทั้งปีเพื่อเก็บไว้':'ข้อมูลเก็บไว้ในเบราว์เซอร์เครื่องนี้เท่านั้น ไม่ส่งไปที่ไหน หากล้างข้อมูลเว็บหรือเปลี่ยนเครื่องจะหาย แนะนำให้กด “สำรองข้อมูลทั้งหมด” เป็นประจำ';
   let h='<div>'+esc(t)+'</div>';
   if(mode==='local'){
     let lb=0; try{ lb=Number(localStorage.getItem('ledger-th-lastbackup'))||0; }catch(e){}
     if(!lb){ if(txs.length) h+='<div><b>ยังไม่เคยสำรองข้อมูล</b> ไปที่แท็บ “ภาพรวมทั้งปี” แล้วกด “สำรองข้อมูลทั้งหมด (JSON)”</div>'; }
     else { const days=Math.floor((Date.now()-lb)/86400000); h+='<div>สำรองข้อมูลล่าสุด '+(days<=0?'วันนี้':days+' วันที่แล้ว')+(days>30&&txs.length?' · <b>ควรสำรองใหม่</b>':'')+'</div>'; }
+  }
+  if(mode==='db'){
+    const n=legacyCount();
+    if(n&&!migrated) h+='<div>พบข้อมูลเก่า '+n+' รายการที่เก็บในเบราว์เซอร์นี้ <button type="button" class="btn sm primary" data-act="migrate">ย้ายขึ้นบัญชีนี้</button></div>';
+    h+='<div><button type="button" class="btn sm" data-act="signout">ออกจากระบบ</button></div>';
   }
   if(stale) h+='<div>เชื่อมต่อที่เก็บข้อมูลได้ช้า ข้อมูลที่เห็นอาจไม่ใช่ล่าสุด</div>';
   $('foot').innerHTML=h;
@@ -975,6 +1006,8 @@ async function saveBase(v){
 }
 function errText(e){
   const c=e&&e.code;
+  if(c==='permission-denied') return 'บันทึกไม่ได้ ไม่มีสิทธิ์ ลองออกจากระบบแล้วล็อกอินใหม่';
+  if(c==='unavailable') return 'เชื่อมต่ออินเทอร์เน็ตไม่ได้ ลองอีกครั้ง';
   if(c==='loading') return 'ยังเชื่อมต่อที่เก็บข้อมูลไม่เสร็จ ลองอีกครั้งในอีกสักครู่';
   if(c==='invalid_argument') return 'บันทึกไม่ได้ บัญชีนี้อาจไม่มีสิทธิ์แก้ไขข้อมูลในหน้านี้';
   if(c==='quota_exceeded') return 'พื้นที่เก็บข้อมูลเต็ม กรุณาส่งออก CSV เก็บไว้แล้วลบรายการเก่าที่ไม่ใช้แล้ว';
@@ -982,21 +1015,82 @@ function errText(e){
   if(c==='revoked') return 'สิทธิ์เข้าถึงข้อมูลถูกเปลี่ยน กรุณาเปิดหน้านี้ใหม่';
   return 'บันทึกไม่สำเร็จ ลองอีกครั้ง';
 }
+let fbUser=null, fbDb=null, unsubs=[], migrated=false;
+function legacyRaw(){ try{ return JSON.parse(localStorage.getItem(LS_KEY)||'null'); }catch(e){ return null; } }
+function legacyCount(){ const o=legacyRaw(); return o&&o.tx?o.tx.length:0; }
+function stopDb(){ unsubs.forEach(f=>{ try{ f(); }catch(e){} }); unsubs=[]; col=acol=baseRef=null; txs=[]; accts=[]; base=0; connected=false; stale=false; }
 function startDb(c){
-  mode='db'; col=c.collection('tx'); acol=c.collection('accounts'); baseRef=c.doc('cfg/base');
+  mode='db'; col=c.collection('tx'); acol=c.collection('accounts'); baseRef=c.collection('cfg').doc('base');
   const timer=setTimeout(()=>{ if(!connected){ stale=true; renderFoot(); } },10000);
-  col.onSnapshot(snap=>{
+  unsubs.push(col.onSnapshot(snap=>{
     txs=snap.docs.map(d=>clean(d.id,d.data())).filter(Boolean);
     if(!snap.metadata.fromCache){ connected=true; stale=false; clearTimeout(timer); }
     render();
-  },err=>{ stale=true; render(); });
-  acol.onSnapshot(snap=>{
+  },err=>{ stale=true; render(); }));
+  unsubs.push(acol.onSnapshot(snap=>{
     accts=snap.docs.map(d=>cleanAcct(d.id,d.data())).filter(Boolean);
     render();
-  },()=>{});
-  baseRef.onSnapshot(snap=>{
+  },()=>{}));
+  unsubs.push(baseRef.onSnapshot(snap=>{
     const a=snap.exists?Number((snap.data()||{}).amount):0; base=Number.isFinite(a)?a:0; render();
-  },()=>{});
+  },()=>{}));
+}
+function stripId(o){ const r=Object.assign({},o); delete r.id; return r; }
+async function commitOps(ops){
+  for(let i=0;i<ops.length;i+=400){
+    const b=fbDb.batch();
+    ops.slice(i,i+400).forEach(o=>{ if(o.del) b.delete(o.ref); else b.set(o.ref,o.data); });
+    await b.commit();
+  }
+}
+async function applyImportDb(data,replace){
+  const ops=[]; let added=0, skipped=0;
+  if(replace){
+    txs.forEach(t=>ops.push({ref:col.doc(t.id),del:true}));
+    accts.forEach(a=>ops.push({ref:acol.doc(a.id),del:true}));
+    data.tx.forEach(t=>ops.push({ref:col.doc(t.id),data:stripId(t)}));
+    data.accts.forEach(a=>ops.push({ref:acol.doc(a.id),data:stripId(a)}));
+    if(data.base!==null) ops.push({ref:baseRef,data:{amount:data.base}});
+    added=data.tx.length;
+  } else {
+    const sig=t=>[t.date,t.type,t.cat,t.sub,t.note,t.amount,t.acct,t.toAcct].join('\u0001');
+    const ids=new Set(txs.map(t=>t.id)), sigs=new Set(txs.map(sig));
+    data.accts.forEach(a=>ops.push({ref:acol.doc(a.id),data:stripId(a)}));
+    data.tx.forEach(t=>{
+      if(ids.has(t.id)){ ops.push({ref:col.doc(t.id),data:stripId(t)}); added++; return; }
+      if(sigs.has(sig(t))){ skipped++; return; }
+      ops.push({ref:col.doc(t.id),data:stripId(t)}); sigs.add(sig(t)); added++;
+    });
+    if(data.base!==null && base===0) ops.push({ref:baseRef,data:{amount:data.base}});
+  }
+  await commitOps(ops);
+  return {added:added,skipped:skipped};
+}
+async function migrateLegacy(){
+  const o=legacyRaw(); if(!o) return;
+  const data={
+    tx:(o.tx||[]).map(d=>clean(d.id||uid(),d)).filter(Boolean),
+    accts:(o.accts||[]).map(d=>cleanAcct(d.id||uid(),d)).filter(Boolean),
+    base:Number(o.base)||0
+  };
+  await applyImportDb(data,false);
+  migrated=true; try{ localStorage.setItem('ledger-th-migrated','1'); }catch(e){}
+  renderFoot();
+}
+function showLogin(msgText){
+  $('login').hidden=false; $('loginErr').textContent=msgText||'';
+}
+async function signIn(){
+  $('loginErr').textContent='';
+  const p=new firebase.auth.GoogleAuthProvider();
+  try{ await firebase.auth().signInWithPopup(p); }
+  catch(e){
+    const c=e&&e.code;
+    if(c==='auth/popup-blocked'){ try{ await firebase.auth().signInWithRedirect(p); return; }catch(e2){} }
+    if(c==='auth/popup-closed-by-user'||c==='auth/cancelled-popup-request') return;
+    if(c==='auth/unauthorized-domain') $('loginErr').textContent='โดเมนนี้ยังไม่ได้อนุญาตใน Firebase (Authentication > Settings > Authorized domains)';
+    else $('loginErr').textContent='ล็อกอินไม่สำเร็จ ('+(c||'ไม่ทราบสาเหตุ')+') ลองอีกครั้ง';
+  }
 }
 async function boot(){
   buildCats();
@@ -1009,8 +1103,22 @@ async function boot(){
     a.href=url; a.download=o.filename; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(()=>URL.revokeObjectURL(url),3000);
   }};
-  mode='local'; loadLocal();
-  render();
+  try{ migrated=localStorage.getItem('ledger-th-migrated')==='1'; }catch(e){}
+  $('btnLogin').addEventListener('click',signIn);
+  if(typeof firebase==='undefined'){ showLogin('โหลดระบบ Firebase ไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วรีเฟรชหน้านี้'); return; }
+  firebase.initializeApp(FIREBASE_CONFIG);
+  fbDb=firebase.firestore();
+  firebase.auth().getRedirectResult().catch(()=>{});
+  firebase.auth().onAuthStateChanged(u=>{
+    stopDb();
+    if(u){
+      fbUser=u; $('login').hidden=true;
+      startDb({collection:n=>fbDb.collection('users').doc(u.uid).collection(n)});
+    } else {
+      fbUser=null; mode='loading'; showLogin('');
+    }
+    render();
+  });
 }
 
 /* ---------- form ---------- */
@@ -1324,6 +1432,10 @@ function parseJsonBackup(text){
   return {tx:tx,accts:as,base:(('base' in o)&&Number.isFinite(b))?b:null,bad:rawTx.length-tx.length};
 }
 function applyImport(data,replace){
+  if(mode==="db") return applyImportDb(data,replace);
+  return applyImportLocal(data,replace);
+}
+function applyImportLocal(data,replace){
   let added=0, skipped=0;
   if(replace){ txs=data.tx.slice(); accts=data.accts.slice(); base=data.base!==null?data.base:0; added=txs.length; }
   else {
@@ -1355,11 +1467,13 @@ $('f-import').addEventListener('change',async e=>{
     renderImportPrompt();
   }catch(err){ pendingImport=null; msg($('impMsg'),'นำเข้าไม่ได้: '+((err&&err.message)?err.message:'ไฟล์ไม่ถูกต้อง'),'err'); }
 });
-document.addEventListener('click',e=>{
+document.addEventListener('click',async e=>{
   const el=e.target.closest('[data-act]'); if(!el) return;
+  if(el.dataset.act==='signout'){ firebase.auth().signOut(); return; }
+  if(el.dataset.act==='migrate'){ el.disabled=true; try{ await migrateLegacy(); }catch(err){ el.disabled=false; alert('ย้ายข้อมูลไม่สำเร็จ'); } return; }
   if(el.dataset.act==='impok'&&pendingImport){
     const p=pendingImport; pendingImport=null;
-    const r=applyImport(p.data,p.replace);
+    let r; try{ r=await applyImport(p.data,p.replace); }catch(err){ msg($('impMsg'),'นำเข้าไม่สำเร็จ: '+errText(err),'err'); return; }
     if(txs.length){ const last=txs.map(t=>t.date).sort().pop(); Y=+last.slice(0,4); M=+last.slice(5,7)-1; }
     msg($('impMsg'),'นำเข้าแล้ว '+r.added+' รายการ'+(r.skipped?' (ข้ามรายการซ้ำ '+r.skipped+')':''),'ok');
     render();
